@@ -25,6 +25,11 @@ def image(tmp_path):
     return path
 
 
+@pytest.fixture(autouse=True)
+def already_upright(monkeypatch):
+    monkeypatch.setattr(recognize, "make_upright", lambda image, folder: image)
+
+
 @pytest.fixture
 def fake_gemini(monkeypatch):
     calls = {}
@@ -165,6 +170,15 @@ def test_cli_prints_only_json_to_stdout(image, fake_ollama, monkeypatch):
     recognize.main(["ollama", str(image)])
     out.flush()
     assert json.loads(out.buffer.getvalue().decode("utf-8"))["product_name"] == "烏醋"
+
+
+def test_cli_recognizes_the_upright_photo(image, fake_ollama, monkeypatch, tmp_path):
+    for name in ("stdout", "stderr"):
+        monkeypatch.setattr(sys, name, io.TextIOWrapper(io.BytesIO()))
+    rotated = tmp_path / "rotated.jpg"
+    monkeypatch.setattr(recognize, "make_upright", lambda image, folder: rotated)
+    recognize.main(["ollama", str(image)])
+    assert fake_ollama["messages"][0]["images"] == [str(rotated)]
 
 
 def test_cli_exits_with_readable_error(image, fake_ollama, monkeypatch):

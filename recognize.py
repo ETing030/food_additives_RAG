@@ -3,6 +3,7 @@ import argparse
 import mimetypes
 import os
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -10,6 +11,7 @@ from dotenv import load_dotenv
 from pydantic import BaseModel, ValidationError
 
 from parse_ingredients import Ingredient, parse_ingredients
+from upright import make_upright
 
 GEMINI_TIMEOUT_SECONDS = 120
 
@@ -142,12 +144,14 @@ def main(argv: list[str] | None = None) -> None:
     sys.stdout.reconfigure(encoding="utf-8")
     sys.stderr.reconfigure(encoding="utf-8")
 
-    start = time.perf_counter()
-    try:
-        result, usage = BACKENDS[args.backend](args.image)
-    except RecognizeError as error:
-        sys.exit(f"錯誤：{error}")
-    seconds = time.perf_counter() - start
+    with tempfile.TemporaryDirectory() as folder:
+        image = make_upright(args.image, Path(folder))
+        start = time.perf_counter()
+        try:
+            result, usage = BACKENDS[args.backend](image)
+        except RecognizeError as error:
+            sys.exit(f"錯誤：{error}")
+        seconds = time.perf_counter() - start
     print(result.model_dump_json(indent=2))
     print(f"[{args.backend}] {seconds:.1f} 秒，{usage}", file=sys.stderr)
 
