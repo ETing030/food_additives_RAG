@@ -12,10 +12,7 @@ import recognize
 LABEL_JSON = json.dumps(
     {
         "product_name": "烏醋",
-        "ingredients": [
-            {"name": "水"},
-            {"name": "柳橙濃糖果露", "sub_ingredients": ["醋磺內酯鉀", "食用黃色四號"]},
-        ],
+        "ingredients_text": "水、柳橙濃糖果露(醋磺內酯鉀、食用黃色四號)、阿拉伯膠(乳化劑)",
     },
     ensure_ascii=False,
 )
@@ -67,7 +64,10 @@ def fake_ollama(monkeypatch):
 
 def test_gemini_parses_label_and_usage(image, fake_gemini):
     result, usage = recognize.recognize_gemini(image)
-    assert result.ingredients[1].sub_ingredients == ["醋磺內酯鉀", "食用黃色四號"]
+    syrup, gum = result.ingredients[1:]
+    assert [i.name for i in syrup.sub_ingredients] == ["醋磺內酯鉀", "食用黃色四號"]
+    assert (gum.name, gum.label_function) == ("阿拉伯膠", "乳化劑")
+    assert result.ingredients_text.startswith("水、")
     assert (usage.input_tokens, usage.output_tokens) == (100, 20)
 
 
@@ -136,16 +136,6 @@ def test_ollama_output_length_is_capped(image, fake_ollama):
     assert fake_ollama["options"]["num_predict"] == 2048
 
 
-def test_alias_is_kept_and_requested(image, fake_ollama):
-    fake_ollama["reply"] = json.dumps(
-        {"ingredients": [{"name": "碳酸氫鈉", "alias": "小蘇打"}, {"name": "水"}]}
-    )
-    result, _ = recognize.recognize_ollama(image)
-    assert [i.alias for i in result.ingredients] == ["小蘇打", None]
-    assert result.ingredients[0].label_function is None
-    assert "alias" in fake_ollama["messages"][0]["content"]
-
-
 @pytest.mark.parametrize(
     ("name", "expected"),
     [("a.png", "image/png"), ("a.jpg", "image/jpeg"), ("A.JPEG", "image/jpeg")],
@@ -154,31 +144,13 @@ def test_image_mime_type(tmp_path, name, expected):
     assert recognize.image_mime_type(tmp_path / name) == expected
 
 
-def test_label_function_is_kept_when_printed_and_null_when_not(image, fake_gemini):
-    fake_gemini["reply"] = json.dumps(
-        {
-            "ingredients": [
-                {"name": "磷酸化磷酸二澱粉", "label_function": "粘稠劑"},
-                {"name": "豬脂"},
-            ]
-        }
-    )
-    result, _ = recognize.recognize_gemini(image)
-    assert [i.label_function for i in result.ingredients] == ["粘稠劑", None]
-
-
-def test_gemini_request_asks_for_label_function(image, fake_gemini):
+def test_both_backends_ask_only_for_transcribed_text(image, fake_gemini, fake_ollama):
     recognize.recognize_gemini(image)
-    assert "label_function" in fake_gemini["contents"][1]
-    schema = fake_gemini["config"].response_schema.model_json_schema()
-    assert "label_function" in schema["$defs"]["Ingredient"]["properties"]
-
-
-def test_ollama_request_asks_for_label_function(image, fake_ollama):
     recognize.recognize_ollama(image)
-    assert "label_function" in fake_ollama["messages"][0]["content"]
-    schema = fake_ollama["format"]
-    assert "label_function" in schema["$defs"]["Ingredient"]["properties"]
+    gemini_schema = fake_gemini["config"].response_schema.model_json_schema()
+    for schema in (gemini_schema, fake_ollama["format"]):
+        assert "ingredients_text" in schema["required"]
+        assert "ingredients" not in schema["properties"]
 
 
 def test_non_image_is_rejected(tmp_path):

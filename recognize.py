@@ -9,36 +9,32 @@ from pathlib import Path
 from dotenv import load_dotenv
 from pydantic import BaseModel, ValidationError
 
+from parse_ingredients import Ingredient, parse_ingredients
+
 GEMINI_TIMEOUT_SECONDS = 120
 
-PROMPT = """你是食品成分表的讀取工具。請依照照片內容，逐字讀出「成分」或「主要原料」欄位。
-規則：
-1. 名稱照原文抄寫，不要翻譯、不要改字、不要補上照片上沒有的成分。
-2. 複合原料的括號內是它的原料時，放進 sub_ingredients，例如「柳橙濃糖果露(醋磺內酯鉀，食用黃色四號)」。
-3. 看不清楚的字用 ? 代替，不要猜。
-4. 品名逐字照抄。品牌、食品類別只在標籤有印該欄位時才填，否則填 null，不要從品名推測。
-5. 標籤上印的添加物功能照原文填進 label_function，沒有印就填 null，不要自行推測：
-   - 功能寫在括號內，例如「磷酸化磷酸二澱粉(粘稠劑)」：name 填「磷酸化磷酸二澱粉」，label_function 填「粘稠劑」。
-   - 功能寫在括號外，例如「調味劑(L-麩酸鈉，琥珀酸二鈉)」：不要輸出「調味劑」這一項，括號內每一項各自成為一個成分，label_function 都填「調味劑」。
-6. 括號內是同一成分的俗名時填進 alias，例如「碳酸氫鈉(小蘇打)」：name 填「碳酸氫鈉」，alias 填「小蘇打」，label_function 填 null。
-7. 一律使用繁體中文。"""
+PROMPT = """你是食品標籤的抄寫工具。請逐字照抄照片上的文字，不要解釋、整理或補充。
+1. ingredients_text：完整抄寫「成分」「成份」「主要原料」「內容物」等欄位的內容，從第一項抄到最後一項；有多個成分欄位時，連同欄位名稱依序抄寫，各佔一行。
+2. 保留所有括號、頓號、句點和數字，不要增刪括號，也不要改變順序。
+3. 標籤上的字照原樣抄寫，看起來像錯字也不要改正，不要換成意思相近的詞。
+4. 看不清楚的字用 ? 代替，不要猜。
+5. product_name：品名逐字照抄，照片上沒有就填 null。
+6. brand_or_company、food_category：只在標籤有印該欄位時才填，否則填 null，不要從品名推測。
+7. 一律使用繁體中文，標籤上的英文與數字照抄。"""
 
 
 class RecognizeError(Exception):
     """可以直接顯示給使用者的辨識錯誤。"""
 
 
-class Ingredient(BaseModel):
-    name: str
-    alias: str | None = None
-    label_function: str | None = None
-    sub_ingredients: list[str] = []
-
-
-class LabelResult(BaseModel):
+class LabelText(BaseModel):
     product_name: str | None = None
     brand_or_company: str | None = None
     food_category: str | None = None
+    ingredients_text: str
+
+
+class LabelResult(LabelText):
     ingredients: list[Ingredient]
 
 
@@ -56,13 +52,16 @@ def image_mime_type(image_path: Path) -> str:
 
 
 def parse_reply(text: str | None) -> LabelResult:
-    """驗證模型回應並轉成 LabelResult。"""
+    """驗證模型抄寫的文字，並解析成 LabelResult。"""
     if not text or not text.strip():
         raise RecognizeError("模型回傳空白，沒有辨識結果。")
     try:
-        return LabelResult.model_validate_json(text)
+        label = LabelText.model_validate_json(text)
     except ValidationError:
         raise RecognizeError("模型回傳的格式不正確，無法解析。") from None
+    return LabelResult(
+        **label.model_dump(), ingredients=parse_ingredients(label.ingredients_text)
+    )
 
 
 def recognize_gemini(image_path: Path) -> tuple[LabelResult, Usage]:
@@ -90,7 +89,7 @@ def recognize_gemini(image_path: Path) -> tuple[LabelResult, Usage]:
             config=types.GenerateContentConfig(
                 temperature=0,
                 response_mime_type="application/json",
-                response_schema=LabelResult,
+                response_schema=LabelText,
             ),
         )
     except httpx2.TimeoutException:
@@ -117,7 +116,7 @@ def recognize_ollama(image_path: Path) -> tuple[LabelResult, Usage]:
     response = ollama.chat(
         model=os.environ.get("OLLAMA_MODEL", "qwen3-vl:2b"),
         messages=[{"role": "user", "content": PROMPT, "images": [str(image_path)]}],
-        format=LabelResult.model_json_schema(),
+        format=LabelText.model_json_schema(),
         options={"temperature": 0, "seed": 42, "num_predict": 2048},
     )
     usage = Usage(
