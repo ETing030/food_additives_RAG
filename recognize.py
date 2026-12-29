@@ -118,7 +118,7 @@ def recognize_ollama(image_path: Path) -> tuple[LabelResult, Usage]:
     import ollama
 
     response = ollama.chat(
-        model=os.environ.get("OLLAMA_MODEL", "qwen3-vl:2b"),
+        model=os.environ.get("OLLAMA_MODEL", "qwen3-vl:2b-instruct"),
         messages=[{"role": "user", "content": PROMPT, "images": [str(image_path)]}],
         format=LabelText.model_json_schema(),
         options={"temperature": 0, "seed": 42, "num_predict": 2048},
