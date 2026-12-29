@@ -1,4 +1,4 @@
-"""讀取成分表照片，輸出結構化 JSON。用法：python recognize.py {gemini|ollama} 照片路徑"""
+"""讀取成分表照片，輸出結構化 JSON。用法：python recognize.py {gemini|ollama} 照片路徑 [--check]"""
 import argparse
 import mimetypes
 import os
@@ -10,6 +10,8 @@ from pathlib import Path
 from dotenv import load_dotenv
 from pydantic import BaseModel, ValidationError
 
+from crosscheck import cross_check, describe
+from ocr_env import read_ingredients
 from parse_ingredients import Ingredient, parse_ingredients
 from upright import make_upright
 
@@ -130,11 +132,20 @@ def recognize_ollama(image_path: Path) -> tuple[LabelResult, Usage]:
 BACKENDS = {"gemini": recognize_gemini, "ollama": recognize_ollama}
 
 
+def check_with_ocr(result: LabelResult, image_path: Path) -> str:
+    """用 PaddleOCR 再讀一次，回傳核對結果的說明。"""
+    ocr_ingredients = read_ingredients(image_path)
+    if ocr_ingredients is None:
+        return "提醒：無法執行 PaddleOCR，略過核對。"
+    return describe(cross_check(result.model_dump()["ingredients"], ocr_ingredients))
+
+
 def main(argv: list[str] | None = None) -> None:
     """命令列入口：印出辨識結果，並把秒數與 token 用量印到 stderr。"""
     parser = argparse.ArgumentParser()
     parser.add_argument("backend", choices=BACKENDS)
     parser.add_argument("image", type=Path)
+    parser.add_argument("--check", action="store_true", help="用 PaddleOCR 核對名稱")
     args = parser.parse_args(argv)
     if not args.image.is_file():
         parser.error(f"找不到照片：{args.image}")
@@ -152,8 +163,11 @@ def main(argv: list[str] | None = None) -> None:
         except RecognizeError as error:
             sys.exit(f"錯誤：{error}")
         seconds = time.perf_counter() - start
-    print(result.model_dump_json(indent=2))
-    print(f"[{args.backend}] {seconds:.1f} 秒，{usage}", file=sys.stderr)
+        print(result.model_dump_json(indent=2), flush=True)
+        print(f"[{args.backend}] {seconds:.1f} 秒，{usage}", file=sys.stderr)
+        if args.check:
+            print("PaddleOCR 核對中，約需 1 分鐘……", file=sys.stderr, flush=True)
+            print(check_with_ocr(result, image), file=sys.stderr)
 
 
 if __name__ == "__main__":

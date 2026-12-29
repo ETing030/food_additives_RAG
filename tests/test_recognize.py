@@ -181,6 +181,32 @@ def test_cli_recognizes_the_upright_photo(image, fake_ollama, monkeypatch, tmp_p
     assert fake_ollama["messages"][0]["images"] == [str(rotated)]
 
 
+@pytest.mark.parametrize(
+    ("ocr", "expected"),
+    [
+        (None, "略過核對"),
+        ([], "無法核對"),
+        ([{"name": "水"}, {"name": "柳橙濃糖果露", "sub_ingredients": [
+            {"name": "醋磺內酯鉀"}, {"name": "食用黃色五號"}]}, {"name": "阿拉伯膠"}],
+         "不一致：食用黃色四號（PaddleOCR：食用黃色五號"),
+    ],
+)  # fmt: skip
+def test_cli_check_prints_marks_after_result(image, fake_ollama, monkeypatch, ocr, expected):
+    out, err = (io.TextIOWrapper(io.BytesIO(), encoding="utf-8") for _ in range(2))
+    monkeypatch.setattr(sys, "stdout", out)
+    monkeypatch.setattr(sys, "stderr", err)
+
+    def read_after_result_is_shown(path):
+        assert "柳橙濃糖果露" in out.buffer.getvalue().decode("utf-8")
+        return ocr
+
+    monkeypatch.setattr(recognize, "read_ingredients", read_after_result_is_shown)
+    recognize.main(["ollama", str(image), "--check"])
+    err.flush()
+    assert expected in err.buffer.getvalue().decode("utf-8")
+    json.loads(out.buffer.getvalue())
+
+
 def test_cli_exits_with_readable_error(image, fake_ollama, monkeypatch):
     for name in ("stdout", "stderr"):
         monkeypatch.setattr(sys, name, io.TextIOWrapper(io.BytesIO()))
