@@ -53,11 +53,3 @@ def test_unavailable_detector_keeps_original_and_says_so(photo, tmp_path, capsys
     path = photo()
     assert upright.make_upright(path, tmp_path, lambda path: None) == path
     assert "無法偵測照片方向" in capsys.readouterr().err
-
-
-@pytest.mark.parametrize(
-    ("output", "expected"), [(b"log\nangle=270\r\n", 270), (b"no angle", None), (None, None)]
-)
-def test_detector_output(photo, monkeypatch, output, expected):
-    monkeypatch.setattr(upright, "run_ocr", lambda arguments, timeout: output)
-    assert upright.detect_angle(photo()) == expected

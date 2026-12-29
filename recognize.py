@@ -11,7 +11,7 @@ from dotenv import load_dotenv
 from pydantic import BaseModel, ValidationError
 
 from crosscheck import cross_check, describe
-from ocr_env import read_ingredients
+from ocr_paddle import read_photo
 from parse_ingredients import Ingredient, parse_ingredients
 from upright import make_upright
 
@@ -134,10 +134,10 @@ BACKENDS = {"gemini": recognize_gemini, "ollama": recognize_ollama}
 
 def check_with_ocr(result: LabelResult, image_path: Path) -> str:
     """用 PaddleOCR 再讀一次，回傳核對結果的說明。"""
-    ocr_ingredients = read_ingredients(image_path)
-    if ocr_ingredients is None:
+    ocr = read_photo(image_path)
+    if ocr is None:
         return "提醒：無法執行 PaddleOCR，略過核對。"
-    return describe(cross_check(result.model_dump()["ingredients"], ocr_ingredients))
+    return describe(cross_check(result.model_dump()["ingredients"], ocr["ingredients"]))
 
 
 def main(argv: list[str] | None = None) -> None:

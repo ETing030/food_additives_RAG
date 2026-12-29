@@ -198,9 +198,9 @@ def test_cli_check_prints_marks_after_result(image, fake_ollama, monkeypatch, oc
 
     def read_after_result_is_shown(path):
         assert "柳橙濃糖果露" in out.buffer.getvalue().decode("utf-8")
-        return ocr
+        return ocr if ocr is None else {"lines": [], "ingredients": ocr}
 
-    monkeypatch.setattr(recognize, "read_ingredients", read_after_result_is_shown)
+    monkeypatch.setattr(recognize, "read_photo", read_after_result_is_shown)
     recognize.main(["ollama", str(image), "--check"])
     err.flush()
     assert expected in err.buffer.getvalue().decode("utf-8")

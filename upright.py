@@ -1,22 +1,13 @@
 """辨識前把照片轉正：有 EXIF 方向就依 EXIF，沒有才用 PaddleOCR 偵測。"""
-import re
 import sys
 from collections.abc import Callable
 from pathlib import Path
 
 from PIL import Image, ImageOps
 
-from ocr_env import run_ocr
+from ocr_paddle import detect_angle
 
 EXIF_ORIENTATION = 274
-DETECT_TIMEOUT_SECONDS = 120
-
-
-def detect_angle(image_path: Path) -> int | None:
-    """偵測要逆時針旋轉幾度，無法使用時回傳 None。"""
-    output = run_ocr(["--angle-only", str(image_path.resolve())], DETECT_TIMEOUT_SECONDS)
-    match = re.search(rb"angle=(0|90|180|270)\b", output or b"")
-    return int(match.group(1)) if match else None
 
 
 def make_upright(
