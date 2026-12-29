@@ -1,0 +1,15 @@
+name: food_additives
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - pip
+  - pip:
+      - google-genai>=3.12,<4
+      - ollama>=0.6.5,<1
+      - paddleocr>=3.8,<4
+      - paddlepaddle>=3.3,<4
+      - pillow>=12,<14
+      - pydantic>=2,<3
+      - python-dotenv>=1,<2
+      - pytest>=9,<10
