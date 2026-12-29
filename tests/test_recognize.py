@@ -98,6 +98,33 @@ def test_image_mime_type(tmp_path, name, expected):
     assert recognize.image_mime_type(tmp_path / name) == expected
 
 
+def test_label_function_is_kept_when_printed_and_null_when_not(image, fake_gemini):
+    fake_gemini["reply"] = json.dumps(
+        {
+            "ingredients": [
+                {"name": "磷酸化磷酸二澱粉", "label_function": "粘稠劑"},
+                {"name": "豬脂"},
+            ]
+        }
+    )
+    result, _ = recognize.recognize_gemini(image)
+    assert [i.label_function for i in result.ingredients] == ["粘稠劑", None]
+
+
+def test_gemini_request_asks_for_label_function(image, fake_gemini):
+    recognize.recognize_gemini(image)
+    assert "label_function" in fake_gemini["contents"][1]
+    schema = fake_gemini["config"].response_schema.model_json_schema()
+    assert "label_function" in schema["$defs"]["Ingredient"]["properties"]
+
+
+def test_ollama_request_asks_for_label_function(image, fake_ollama):
+    recognize.recognize_ollama(image)
+    assert "label_function" in fake_ollama["messages"][0]["content"]
+    schema = fake_ollama["format"]
+    assert "label_function" in schema["$defs"]["Ingredient"]["properties"]
+
+
 def test_non_image_is_rejected(tmp_path):
     with pytest.raises(ValueError, match="不支援"):
         recognize.image_mime_type(tmp_path / "notes.txt")

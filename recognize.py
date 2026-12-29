@@ -12,14 +12,18 @@ from pydantic import BaseModel
 PROMPT = """你是食品成分表的讀取工具。請依照照片內容，逐字讀出「成分」或「主要原料」欄位。
 規則：
 1. 名稱照原文抄寫，不要翻譯、不要改字、不要補上照片上沒有的成分。
-2. 括號內的複合原料放進 sub_ingredients。
+2. 複合原料的括號內是它的原料時，放進 sub_ingredients，例如「柳橙濃糖果露(醋磺內酯鉀，食用黃色四號)」。
 3. 看不清楚的字用 ? 代替，不要猜。
 4. 照片上沒有的品名、品牌、食品類別填 null。
-5. 一律使用繁體中文。"""
+5. 標籤上印的添加物功能照原文填進 label_function，沒有印就填 null，不要自行推測：
+   - 功能寫在括號內，例如「磷酸化磷酸二澱粉(粘稠劑)」：name 填「磷酸化磷酸二澱粉」，label_function 填「粘稠劑」。
+   - 功能寫在括號外，例如「調味劑(L-麩酸鈉，琥珀酸二鈉)」：不要輸出「調味劑」這一項，括號內每一項各自成為一個成分，label_function 都填「調味劑」。
+6. 一律使用繁體中文。"""
 
 
 class Ingredient(BaseModel):
     name: str
+    label_function: str | None = None
     sub_ingredients: list[str] = []
 
 
