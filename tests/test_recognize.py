@@ -1,10 +1,11 @@
 import io
 import json
+import socket
 import sys
 from types import SimpleNamespace
 
 import pytest
-from pydantic import ValidationError
+from google.genai import errors
 
 import recognize
 
@@ -33,6 +34,8 @@ def fake_gemini(monkeypatch):
 
     def generate_content(**kwargs):
         calls.update(kwargs)
+        if "error" in calls:
+            raise calls["error"]
         return SimpleNamespace(
             text=calls.get("reply", LABEL_JSON),
             usage_metadata=SimpleNamespace(
@@ -42,7 +45,7 @@ def fake_gemini(monkeypatch):
 
     client = SimpleNamespace(models=SimpleNamespace(generate_content=generate_content))
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
-    monkeypatch.setattr("google.genai.Client", lambda api_key: client)
+    monkeypatch.setattr("google.genai.Client", lambda **kwargs: calls.update(kwargs) or client)
     return calls
 
 
@@ -83,11 +86,64 @@ def test_ollama_parses_label_and_usage(image, fake_ollama):
     assert fake_ollama["options"]["temperature"] == 0
 
 
-@pytest.mark.parametrize("reply", ["不是 JSON", '{"product_name": "烏醋"}'])
-def test_invalid_model_output_is_rejected(image, fake_ollama, reply):
-    fake_ollama["reply"] = reply
-    with pytest.raises(ValidationError):
-        recognize.recognize_ollama(image)
+@pytest.mark.parametrize(
+    ("reply", "message"),
+    [
+        ("", "空白"),
+        (None, "空白"),
+        ("不是 JSON", "格式不正確"),
+        ('{"product_name": "烏醋"}', "格式不正確"),
+    ],
+)
+def test_bad_model_reply_is_rejected(image, fake_gemini, fake_ollama, reply, message):
+    fake_gemini["reply"] = fake_ollama["reply"] = reply
+    for backend in recognize.BACKENDS.values():
+        with pytest.raises(recognize.RecognizeError, match=message):
+            backend(image)
+
+
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [
+        (errors.ServerError(503, {"error": {"message": "busy"}}), "忙線"),
+        (errors.ServerError(504, {"error": {"message": "deadline"}}), "逾時"),
+    ],
+)
+def test_gemini_failure_is_explained(image, fake_gemini, error, message):
+    fake_gemini["error"] = error
+    with pytest.raises(recognize.RecognizeError, match=message):
+        recognize.recognize_gemini(image)
+
+
+def test_gemini_timeout_is_explained(image, monkeypatch):
+    with socket.create_server(("127.0.0.1", 0)) as silent_server:
+        url = f"http://127.0.0.1:{silent_server.getsockname()[1]}"
+        monkeypatch.setenv("GOOGLE_GEMINI_BASE_URL", url)
+        monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+        monkeypatch.setattr(recognize, "GEMINI_TIMEOUT_SECONDS", 1)
+        with pytest.raises(recognize.RecognizeError, match="沒有回應"):
+            recognize.recognize_gemini(image)
+
+
+def test_gemini_waits_120_seconds_without_retry(image, fake_gemini):
+    recognize.recognize_gemini(image)
+    assert fake_gemini["http_options"].timeout == 120_000
+    assert fake_gemini["http_options"].retry_options.attempts == 1
+
+
+def test_ollama_output_length_is_capped(image, fake_ollama):
+    recognize.recognize_ollama(image)
+    assert fake_ollama["options"]["num_predict"] == 2048
+
+
+def test_alias_is_kept_and_requested(image, fake_ollama):
+    fake_ollama["reply"] = json.dumps(
+        {"ingredients": [{"name": "碳酸氫鈉", "alias": "小蘇打"}, {"name": "水"}]}
+    )
+    result, _ = recognize.recognize_ollama(image)
+    assert [i.alias for i in result.ingredients] == ["小蘇打", None]
+    assert result.ingredients[0].label_function is None
+    assert "alias" in fake_ollama["messages"][0]["content"]
 
 
 @pytest.mark.parametrize(
@@ -137,6 +193,15 @@ def test_cli_prints_only_json_to_stdout(image, fake_ollama, monkeypatch):
     recognize.main(["ollama", str(image)])
     out.flush()
     assert json.loads(out.buffer.getvalue().decode("utf-8"))["product_name"] == "烏醋"
+
+
+def test_cli_exits_with_readable_error(image, fake_ollama, monkeypatch):
+    for name in ("stdout", "stderr"):
+        monkeypatch.setattr(sys, name, io.TextIOWrapper(io.BytesIO()))
+    fake_ollama["reply"] = ""
+    with pytest.raises(SystemExit) as exit_info:
+        recognize.main(["ollama", str(image)])
+    assert exit_info.value.code == "錯誤：模型回傳空白，沒有辨識結果。"
 
 
 def test_cli_reports_missing_image(tmp_path):
